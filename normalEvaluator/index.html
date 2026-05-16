@@ -1,0 +1,644 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<title>Triangle Layout Normal Evaluator</title>
+<style>
+  html, body { margin: 0; padding: 0; height: 100%; background: #1a1a20; color: #e0e0e6;
+               font-family: -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; overflow: hidden; }
+  #app { display: flex; height: 100vh; }
+  #sidebar { width: 260px; flex-shrink: 0; background: #20202a; padding: 12px;
+             overflow-y: auto; border-right: 1px solid #2e2e3a; }
+  #sidebar h1 { font-size: 14px; margin: 0 0 6px; font-weight: 600; letter-spacing: 0.5px; }
+  #sidebar h2 { font-size: 11px; margin: 14px 0 6px; font-weight: 600;
+                text-transform: uppercase; color: #888; letter-spacing: 0.8px; }
+  .layout { background: #292934; border: 2px solid transparent; border-radius: 6px;
+            padding: 8px; margin-bottom: 8px; cursor: pointer; transition: border-color 0.1s; }
+  .layout:hover { border-color: #4a4a60; }
+  .layout.active { border-color: #6da4ff; background: #2e3548; }
+  .layout canvas { width: 100%; height: 110px; display: block; background: #15151c; border-radius: 4px; }
+  .layout .name { font-size: 12px; margin-top: 6px; font-weight: 500; }
+  .layout .desc { font-size: 10px; color: #888; margin-top: 2px; line-height: 1.3; }
+  .layout .metrics { display: flex; justify-content: space-between; font-size: 10px;
+                     margin-top: 6px; padding-top: 6px; border-top: 1px solid #3a3a48;
+                     font-variant-numeric: tabular-nums; }
+  .layout .metrics .k { color: #888; }
+  .layout .metrics .v { color: #c5d8ff; font-weight: 600; }
+  .layout.best .metrics .v { color: #6efaa6; }
+  .layout .metrics .pending { color: #555; }
+  #main { flex: 1; position: relative; }
+  #main canvas { display: block; }
+  #controls { position: absolute; top: 12px; right: 12px; background: rgba(30,30,40,0.85);
+              padding: 10px 12px; border-radius: 6px; font-size: 12px; min-width: 200px;
+              backdrop-filter: blur(8px); }
+  #controls label { display: block; margin: 6px 0 2px; font-size: 11px; color: #aaa; }
+  #controls select, #controls input[type=range] { width: 100%; box-sizing: border-box;
+              background: #2a2a36; color: #e0e0e6; border: 1px solid #3a3a48; border-radius: 4px;
+              padding: 4px; font-size: 12px; }
+  #legend { position: absolute; bottom: 12px; left: 12px; background: rgba(30,30,40,0.85);
+            padding: 10px 12px; border-radius: 6px; font-size: 11px; backdrop-filter: blur(8px); }
+  #legend .bar { width: 200px; height: 12px; border-radius: 3px; margin: 4px 0;
+              background: linear-gradient(to right, #00c853, #ffeb3b, #ff5722, #b71c1c); }
+  #legend .labels { display: flex; justify-content: space-between; color: #aaa; }
+  #stats { position: absolute; top: 12px; left: 12px; background: rgba(30,30,40,0.85);
+           padding: 10px 12px; border-radius: 6px; font-size: 11px; backdrop-filter: blur(8px); }
+  #stats .row { display: flex; justify-content: space-between; gap: 16px; margin: 2px 0; }
+  #stats .label { color: #aaa; }
+  #stats .val { font-variant-numeric: tabular-nums; }
+</style>
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+    "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+  }
+}
+</script>
+</head>
+<body>
+<div id="app">
+  <div id="sidebar">
+    <h1>Triangle Layouts</h1>
+    <h2>Pick a layout</h2>
+    <div id="layouts"></div>
+  </div>
+  <div id="main">
+    <div id="stats">
+      <div class="row"><span class="label">Triangles</span><span class="val" id="statTris">–</span></div>
+      <div class="row"><span class="label">Vertices</span><span class="val" id="statVerts">–</span></div>
+      <div class="row"><span class="label">Mean (all)</span><span class="val" id="statMean">–</span></div>
+      <div class="row"><span class="label">Mean (interior)</span><span class="val" id="statMeanInt">–</span></div>
+      <div class="row"><span class="label">Area-weighted (interior)</span><span class="val" id="statMeanAW">–</span></div>
+      <div class="row"><span class="label">Median (interior)</span><span class="val" id="statMedian">–</span></div>
+      <div class="row"><span class="label">P95 (interior)</span><span class="val" id="statP95">–</span></div>
+      <div class="row"><span class="label">Max (interior)</span><span class="val" id="statMax">–</span></div>
+    </div>
+    <div id="controls">
+      <label for="modeSel">Display</label>
+      <select id="modeSel">
+        <option value="error">Normal error (°)</option>
+        <option value="shaded">Shaded (interpolated)</option>
+        <option value="trueShaded">Shaded (true)</option>
+        <option value="trueN">True normal (RGB)</option>
+        <option value="interpN">Interp. normal (RGB)</option>
+      </select>
+      <label for="resSel">Triangle budget: <span id="resVal">512</span></label>
+      <input id="resSel" type="range" min="64" max="8192" value="512" step="32" />
+      <label><input id="wireToggle" type="checkbox" /> Show wireframe</label>
+    </div>
+    <div id="legend">
+      <div>Angle between true and interpolated normal</div>
+      <div class="bar"></div>
+      <div class="labels"><span>0°</span><span>5°</span><span>10°</span><span>15°+</span></div>
+    </div>
+  </div>
+</div>
+
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+// ---------- Constants ----------
+const SIZE = 2.0;     // plane side length
+const RADIUS = 0.9;   // sphere radius (must be < SIZE/2 for clean dome with flat margin)
+
+// ---------- Layout definitions ----------
+// Each layout receives (res) and returns { positions: Float32Array, indices: Uint32Array }
+// for a flat plane in XY (z=0) — the heightmap is applied separately.
+const LAYOUTS = [
+  { id: 'uniform-ne', name: 'Uniform NE',
+    desc: 'All quads split bottom-left → top-right.' },
+  { id: 'uniform-nw', name: 'Uniform NW',
+    desc: 'All quads split top-left → bottom-right.' },
+  { id: 'alternating', name: 'Alternating',
+    desc: 'Diagonal direction flips per quad (checker).' },
+  { id: 'union-jack', name: 'Union Jack',
+    desc: 'Extra center vertex per quad; 4 triangles fan out.' },
+  { id: 'diamond', name: 'Diamond',
+    desc: 'Adds center vertex but with rotated quad pattern.' },
+  { id: 'isometric', name: 'Isometric (McGuire 2005)',
+    desc: 'Equilateral triangle grid; odd rows shifted by ½ step. From "A Heightfield on an Isometric Grid".' },
+];
+
+function makeFlatPlane(layout, res) {
+  if (layout === 'isometric') return makeIsoPlane(res);
+  // Base grid corners
+  const stride = res + 1;
+  const positions = [];
+  for (let i = 0; i <= res; i++) {
+    for (let j = 0; j <= res; j++) {
+      const x = (j / res - 0.5) * SIZE;
+      const y = (i / res - 0.5) * SIZE;
+      positions.push(x, y, 0);
+    }
+  }
+  const idx = (i, j) => i * stride + j;
+  const indices = [];
+
+  if (layout === 'uniform-ne' || layout === 'uniform-nw' || layout === 'alternating') {
+    for (let i = 0; i < res; i++) {
+      for (let j = 0; j < res; j++) {
+        const a = idx(i, j), b = idx(i, j+1), c = idx(i+1, j), d = idx(i+1, j+1);
+        let ne;
+        if (layout === 'uniform-ne') ne = true;
+        else if (layout === 'uniform-nw') ne = false;
+        else ne = ((i + j) % 2 === 0);
+        if (ne) { indices.push(a, b, d, a, d, c); }
+        else    { indices.push(a, b, c, b, d, c); }
+      }
+    }
+  } else if (layout === 'union-jack') {
+    // Add a center vertex per quad, fan 4 triangles
+    const centerStart = positions.length / 3;
+    for (let i = 0; i < res; i++) {
+      for (let j = 0; j < res; j++) {
+        const cx = ((j + 0.5) / res - 0.5) * SIZE;
+        const cy = ((i + 0.5) / res - 0.5) * SIZE;
+        positions.push(cx, cy, 0);
+      }
+    }
+    for (let i = 0; i < res; i++) {
+      for (let j = 0; j < res; j++) {
+        const a = idx(i, j), b = idx(i, j+1), c = idx(i+1, j), d = idx(i+1, j+1);
+        const m = centerStart + i * res + j;
+        indices.push(a, b, m,  b, d, m,  d, c, m,  c, a, m);
+      }
+    }
+  } else if (layout === 'diamond') {
+    // Center vertex per quad, but split using rotated diagonals — connect midpoints
+    // forming a diamond pattern: triangles are (corner, corner, center) only along diagonals
+    // Equivalent to union-jack but with alternating fan orientation
+    const centerStart = positions.length / 3;
+    for (let i = 0; i < res; i++) {
+      for (let j = 0; j < res; j++) {
+        const cx = ((j + 0.5) / res - 0.5) * SIZE;
+        const cy = ((i + 0.5) / res - 0.5) * SIZE;
+        positions.push(cx, cy, 0);
+      }
+    }
+    for (let i = 0; i < res; i++) {
+      for (let j = 0; j < res; j++) {
+        const a = idx(i, j), b = idx(i, j+1), c = idx(i+1, j), d = idx(i+1, j+1);
+        const m = centerStart + i * res + j;
+        // Alternate the fan starting edge to break up directional bias
+        if ((i + j) % 2 === 0) {
+          indices.push(a, b, m,  b, d, m,  d, c, m,  c, a, m);
+        } else {
+          indices.push(b, d, m,  d, c, m,  c, a, m,  a, b, m);
+        }
+      }
+    }
+  }
+  return { positions: new Float32Array(positions), indices: new Uint32Array(indices) };
+}
+
+// Isometric grid from McGuire & Sibley, "A Heightfield on an Isometric Grid" (2005).
+// Vertices live on rows of constant y; odd rows are shifted +dx/2 in x and vertical
+// spacing is dx·√3/2, so each triangle is equilateral with side dx.
+function makeIsoPlane(res) {
+  const N = res + 1;                                // vertices per row
+  const dx = SIZE / res;
+  const dy = dx * Math.sqrt(3) / 2;
+  const R = Math.max(2, Math.round(SIZE / dy) + 1); // rows
+  // Center the grid: odd rows extend dx/2 further right than even rows,
+  // so shift everything by -dx/4 to keep the mean x near 0.
+  const x0 = -SIZE * 0.5 - dx * 0.25;
+  const y0 = -((R - 1) * dy) * 0.5;
+  const positions = [];
+  for (let r = 0; r < R; r++) {
+    const shift = (r & 1) ? dx * 0.5 : 0;
+    for (let c = 0; c < N; c++) {
+      positions.push(x0 + c * dx + shift, y0 + r * dy, 0);
+    }
+  }
+  const idx = (r, c) => r * N + c;
+  const indices = [];
+  for (let r = 0; r < R - 1; r++) {
+    for (let c = 0; c < N - 1; c++) {
+      if ((r & 1) === 0) {
+        // even row (no shift) → odd row above (shifted +dx/2):
+        // down-pointing triangle then up-pointing triangle
+        indices.push(idx(r, c),   idx(r, c+1), idx(r+1, c));
+        indices.push(idx(r, c+1), idx(r+1, c+1), idx(r+1, c));
+      } else {
+        // odd row (shifted) → even row above (no shift)
+        indices.push(idx(r, c), idx(r, c+1), idx(r+1, c+1));
+        indices.push(idx(r, c), idx(r+1, c+1), idx(r+1, c));
+      }
+    }
+  }
+  return { positions: new Float32Array(positions), indices: new Uint32Array(indices) };
+}
+
+// Apply heightmap (half sphere) to a flat plane's positions
+function applyHeightmap(positions) {
+  const out = new Float32Array(positions.length);
+  for (let i = 0; i < positions.length; i += 3) {
+    const x = positions[i], y = positions[i+1];
+    const r2 = x*x + y*y;
+    let z = 0;
+    if (r2 < RADIUS * RADIUS) z = Math.sqrt(RADIUS * RADIUS - r2);
+    out[i] = x; out[i+1] = y; out[i+2] = z;
+  }
+  return out;
+}
+
+// Build a BufferGeometry for a layout at given resolution with heightmap applied
+function buildGeometry(layout, res) {
+  const flat = makeFlatPlane(layout, res);
+  const positions = applyHeightmap(flat.positions);
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geo.setIndex(new THREE.BufferAttribute(flat.indices, 1));
+  geo.computeVertexNormals();
+  return geo;
+}
+
+// ---------- Shader (main view) ----------
+const vertexShader = /* glsl */ `
+  varying vec3 vObjPos;
+  varying vec3 vObjNormal;
+  varying vec3 vWorldNormal;
+  varying vec3 vWorldPos;
+  void main() {
+    vObjPos = position;
+    vObjNormal = normal;
+    vec4 worldPos = modelMatrix * vec4(position, 1.0);
+    vWorldPos = worldPos.xyz;
+    vWorldNormal = normalize(mat3(modelMatrix) * normal);
+    gl_Position = projectionMatrix * viewMatrix * worldPos;
+  }
+`;
+
+const fragmentShader = /* glsl */ `
+  precision highp float;
+  varying vec3 vObjPos;
+  varying vec3 vObjNormal;
+  varying vec3 vWorldNormal;
+  varying vec3 vWorldPos;
+  uniform float uRadius;
+  uniform int   uMode;
+  uniform vec3  uLightDir;
+
+  // Magma-ish ramp for error visualization (0..1)
+  vec3 errorRamp(float t) {
+    t = clamp(t, 0.0, 1.0);
+    vec3 c0 = vec3(0.00, 0.78, 0.33);  // green
+    vec3 c1 = vec3(1.00, 0.92, 0.23);  // yellow
+    vec3 c2 = vec3(1.00, 0.34, 0.13);  // orange
+    vec3 c3 = vec3(0.72, 0.11, 0.11);  // dark red
+    if (t < 0.333) return mix(c0, c1, t / 0.333);
+    if (t < 0.666) return mix(c1, c2, (t - 0.333) / 0.333);
+    return mix(c2, c3, (t - 0.666) / 0.334);
+  }
+
+  void main() {
+    // True normal computed analytically in object space.
+    // The heightmap is z = sqrt(R^2 - x^2 - y^2) inside disk, else 0.
+    // For points on the sphere centered at origin, true surface normal = normalize(position).
+    // Outside the disk, the surface is flat z=0 with normal (0,0,1).
+    vec3 trueNObj;
+    float r2 = vObjPos.x * vObjPos.x + vObjPos.y * vObjPos.y;
+    if (r2 < uRadius * uRadius - 1e-5) {
+      trueNObj = normalize(vObjPos);
+    } else {
+      trueNObj = vec3(0.0, 0.0, 1.0);
+    }
+    vec3 interpNObj = normalize(vObjNormal);
+
+    // Angle between them (degrees)
+    float d = clamp(dot(trueNObj, interpNObj), -1.0, 1.0);
+    float angleDeg = degrees(acos(d));
+
+    vec3 color;
+    if (uMode == 0) {
+      // Error
+      color = errorRamp(angleDeg / 15.0);
+    } else if (uMode == 1) {
+      // Shaded with interpolated normal
+      vec3 nW = normalize(mat3(viewMatrix) * vec3(0.0)); // placeholder, we use object-space lighting below
+      vec3 L = normalize(uLightDir);
+      float diff = max(dot(interpNObj, L), 0.0);
+      color = vec3(0.15) + vec3(0.85) * diff;
+    } else if (uMode == 2) {
+      // Shaded with true normal
+      vec3 L = normalize(uLightDir);
+      float diff = max(dot(trueNObj, L), 0.0);
+      color = vec3(0.15) + vec3(0.85) * diff;
+    } else if (uMode == 3) {
+      color = trueNObj * 0.5 + 0.5;
+    } else {
+      color = interpNObj * 0.5 + 0.5;
+    }
+    gl_FragColor = vec4(color, 1.0);
+  }
+`;
+
+// ---------- Main view setup ----------
+const main = document.getElementById('main');
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(window.devicePixelRatio);
+main.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x1a1a20);
+const camera = new THREE.PerspectiveCamera(45, 1, 0.01, 100);
+camera.position.set(1.6, -1.8, 1.4);
+camera.up.set(0, 0, 1);
+
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+controls.target.set(0, 0, 0.2);
+
+const uniforms = {
+  uRadius:   { value: RADIUS },
+  uMode:     { value: 0 },
+  uLightDir: { value: new THREE.Vector3(0.6, -0.4, 0.8).normalize() },
+};
+
+const material = new THREE.ShaderMaterial({
+  vertexShader, fragmentShader, uniforms,
+});
+const wireMaterial = new THREE.LineBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.35 });
+
+let currentMesh = null;
+let currentWire = null;
+
+function rebuildMesh() {
+  if (currentMesh) { scene.remove(currentMesh); currentMesh.geometry.dispose(); }
+  if (currentWire) { scene.remove(currentWire); currentWire.geometry.dispose(); }
+
+  const res = resForBudget(state.layout, state.budget);
+  const geo = buildGeometry(state.layout, res);
+  currentMesh = new THREE.Mesh(geo, material);
+  scene.add(currentMesh);
+
+  if (state.wire) {
+    const wireGeo = new THREE.WireframeGeometry(geo);
+    currentWire = new THREE.LineSegments(wireGeo, wireMaterial);
+    scene.add(currentWire);
+  }
+
+  writeStatsDOM(computeStats(geo));
+  updateComparison();
+}
+
+// Compute interior area-weighted error for every layout at the current budget
+// so the sidebar can show which layout actually wins per triangle.
+function updateComparison() {
+  const rows = LAYOUTS.map((l) => {
+    const r = resForBudget(l.id, state.budget);
+    const geo = buildGeometry(l.id, r);
+    const s = computeStats(geo);
+    geo.dispose();
+    return { id: l.id, tris: s.triCount, err: s.meanAW };
+  });
+  // Lowest area-weighted error wins
+  let bestId = rows[0].id, bestErr = rows[0].err;
+  for (const r of rows) if (r.err < bestErr) { bestErr = r.err; bestId = r.id; }
+
+  for (const r of rows) {
+    const el = document.querySelector(`.layout[data-id="${r.id}"]`);
+    if (!el) continue;
+    el.classList.toggle('best', r.id === bestId);
+    let metrics = el.querySelector('.metrics');
+    if (!metrics) {
+      metrics = document.createElement('div');
+      metrics.className = 'metrics';
+      el.appendChild(metrics);
+    }
+    metrics.innerHTML =
+      `<span><span class="k">tris </span><span class="v">${r.tris.toLocaleString()}</span></span>` +
+      `<span><span class="k">err </span><span class="v">${r.err.toFixed(3)}°</span></span>`;
+  }
+}
+
+// Per-triangle error sampled at multiple barycentric points.
+// We classify a triangle as "interior" only if every sample point lies strictly
+// inside the dome disk — this excludes triangles that straddle the C0 crease
+// at the sphere/plane boundary, whose error is huge regardless of triangulation.
+const BARY_SAMPLES = [
+  // 7-point quasi-uniform sampling of the unit triangle
+  [1/3, 1/3, 1/3],
+  [0.6, 0.2, 0.2], [0.2, 0.6, 0.2], [0.2, 0.2, 0.6],
+  [0.5, 0.5, 0.0], [0.5, 0.0, 0.5], [0.0, 0.5, 0.5],
+];
+
+function computeStats(geo) {
+  const triCount = geo.index.count / 3;
+  const vertCount = geo.attributes.position.count;
+  const pos = geo.attributes.position.array;
+  const nor = geo.attributes.normal.array;
+  const idx = geo.index.array;
+  const R2 = RADIUS * RADIUS;
+  const EDGE_MARGIN = 1e-4;
+
+  let sumAll = 0, countAll = 0;
+  let sumInt = 0, countInt = 0;
+  let weightedSum = 0, weightedArea = 0;
+  let maxInt = 0;
+  const interiorErrors = [];
+
+  for (let t = 0; t < idx.length; t += 3) {
+    const a = idx[t], b = idx[t+1], c = idx[t+2];
+    const ax = pos[3*a], ay = pos[3*a+1], az = pos[3*a+2];
+    const bx = pos[3*b], by = pos[3*b+1], bz = pos[3*b+2];
+    const cx = pos[3*c], cy = pos[3*c+1], cz = pos[3*c+2];
+
+    // Triangle area in 3D, for area-weighting
+    const e1x = bx - ax, e1y = by - ay, e1z = bz - az;
+    const e2x = cx - ax, e2y = cy - ay, e2z = cz - az;
+    const nx = e1y*e2z - e1z*e2y;
+    const ny = e1z*e2x - e1x*e2z;
+    const nz = e1x*e2y - e1y*e2x;
+    const area = 0.5 * Math.sqrt(nx*nx + ny*ny + nz*nz);
+
+    // Vertex normals
+    const nax = nor[3*a], nay = nor[3*a+1], naz = nor[3*a+2];
+    const nbx = nor[3*b], nby = nor[3*b+1], nbz = nor[3*b+2];
+    const ncx = nor[3*c], ncy = nor[3*c+1], ncz = nor[3*c+2];
+
+    // Quick reject: all three vertices on the flat plane outside the dome.
+    const ar2 = ax*ax + ay*ay, br2 = bx*bx + by*by, cr2 = cx*cx + cy*cy;
+    if (ar2 >= R2 && br2 >= R2 && cr2 >= R2) continue;
+
+    let triSum = 0;
+    let allInterior = true;
+    for (let s = 0; s < BARY_SAMPLES.length; s++) {
+      const [u, v, w] = BARY_SAMPLES[s];
+      const px = u*ax + v*bx + w*cx;
+      const py = u*ay + v*by + w*cy;
+      const pz = u*az + v*bz + w*cz;
+      const pr2 = px*px + py*py;
+
+      // True normal at this sample location
+      let tnx, tny, tnz;
+      if (pr2 < R2 - EDGE_MARGIN) {
+        const L = Math.sqrt(pr2 + pz*pz);
+        tnx = px/L; tny = py/L; tnz = pz/L;
+      } else {
+        tnx = 0; tny = 0; tnz = 1;
+        allInterior = false;
+      }
+
+      // Interpolated normal
+      let inx = u*nax + v*nbx + w*ncx;
+      let iny = u*nay + v*nby + w*ncy;
+      let inz = u*naz + v*nbz + w*ncz;
+      const il = Math.sqrt(inx*inx + iny*iny + inz*inz);
+      inx /= il; iny /= il; inz /= il;
+
+      const dotv = Math.max(-1, Math.min(1, tnx*inx + tny*iny + tnz*inz));
+      const ang = Math.acos(dotv) * 180 / Math.PI;
+      triSum += ang;
+    }
+    const triMean = triSum / BARY_SAMPLES.length;
+    sumAll += triMean;
+    countAll++;
+    if (allInterior) {
+      sumInt += triMean;
+      countInt++;
+      weightedSum += triMean * area;
+      weightedArea += area;
+      if (triMean > maxInt) maxInt = triMean;
+      interiorErrors.push(triMean);
+    }
+  }
+
+  const meanAll = countAll ? sumAll / countAll : 0;
+  const meanInt = countInt ? sumInt / countInt : 0;
+  const meanAW = weightedArea > 0 ? weightedSum / weightedArea : 0;
+  interiorErrors.sort((a, b) => a - b);
+  const pick = (q) => interiorErrors.length
+    ? interiorErrors[Math.min(interiorErrors.length - 1, Math.floor(q * interiorErrors.length))]
+    : 0;
+  const median = pick(0.5);
+  const p95 = pick(0.95);
+
+  return { triCount, vertCount, meanAll, meanInt, meanAW, median, p95, maxInt };
+}
+
+function writeStatsDOM(s) {
+  document.getElementById('statTris').textContent    = s.triCount.toLocaleString();
+  document.getElementById('statVerts').textContent   = s.vertCount.toLocaleString();
+  document.getElementById('statMean').textContent    = s.meanAll.toFixed(3) + '°';
+  document.getElementById('statMeanInt').textContent = s.meanInt.toFixed(3) + '°';
+  document.getElementById('statMeanAW').textContent  = s.meanAW.toFixed(3) + '°';
+  document.getElementById('statMedian').textContent  = s.median.toFixed(3) + '°';
+  document.getElementById('statP95').textContent     = s.p95.toFixed(3) + '°';
+  document.getElementById('statMax').textContent     = s.maxInt.toFixed(2) + '°';
+}
+
+// Given a target triangle budget, pick a per-layout integer "res" that produces
+// approximately that many triangles. This lets layouts be compared at matched cost.
+function resForBudget(layout, T) {
+  let res;
+  if (layout === 'union-jack' || layout === 'diamond') {
+    res = Math.sqrt(T / 4);                 // 4·res² triangles
+  } else if (layout === 'isometric') {
+    res = Math.sqrt(T * Math.sqrt(3) / 4);  // ≈ 4·res²/√3 triangles
+  } else {
+    res = Math.sqrt(T / 2);                 // orth grids: 2·res² triangles
+  }
+  return Math.max(2, Math.round(res));
+}
+
+// ---------- Sidebar thumbnails ----------
+const sidebarRenderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+sidebarRenderer.setPixelRatio(window.devicePixelRatio);
+
+function renderThumbnail(canvas, layout) {
+  const scene2 = new THREE.Scene();
+  const cam2 = new THREE.OrthographicCamera(-SIZE*0.55, SIZE*0.55, SIZE*0.55, -SIZE*0.55, 0.01, 10);
+  cam2.position.set(0, 0, 2);
+  cam2.lookAt(0, 0, 0);
+  const flat = makeFlatPlane(layout, 6);
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(flat.positions, 3));
+  g.setIndex(new THREE.BufferAttribute(flat.indices, 1));
+  const wireGeo = new THREE.WireframeGeometry(g);
+  const wire = new THREE.LineSegments(wireGeo,
+    new THREE.LineBasicMaterial({ color: 0x9fb6ff }));
+  scene2.add(wire);
+
+  const w = canvas.clientWidth || 220;
+  const h = canvas.clientHeight || 110;
+  sidebarRenderer.setSize(w, h, false);
+  sidebarRenderer.setClearColor(0x000000, 0);
+  sidebarRenderer.render(scene2, cam2);
+
+  const ctx = canvas.getContext('2d');
+  canvas.width = w * window.devicePixelRatio;
+  canvas.height = h * window.devicePixelRatio;
+  canvas.style.width = w + 'px';
+  canvas.style.height = h + 'px';
+  ctx.drawImage(sidebarRenderer.domElement, 0, 0, canvas.width, canvas.height);
+
+  g.dispose(); wireGeo.dispose();
+}
+
+// ---------- Sidebar population ----------
+const layoutsEl = document.getElementById('layouts');
+const state = { layout: 'uniform-ne', budget: 512, wire: false };
+
+LAYOUTS.forEach((l) => {
+  const el = document.createElement('div');
+  el.className = 'layout' + (l.id === state.layout ? ' active' : '');
+  el.dataset.id = l.id;
+  el.innerHTML = `<canvas></canvas>
+    <div class="name">${l.name}</div>
+    <div class="desc">${l.desc}</div>`;
+  el.addEventListener('click', () => {
+    state.layout = l.id;
+    document.querySelectorAll('.layout').forEach(n => n.classList.toggle('active', n.dataset.id === l.id));
+    rebuildMesh();
+  });
+  layoutsEl.appendChild(el);
+});
+
+// Render thumbnails after layout pass
+requestAnimationFrame(() => {
+  document.querySelectorAll('.layout').forEach((el) => {
+    renderThumbnail(el.querySelector('canvas'), el.dataset.id);
+  });
+});
+
+// ---------- UI bindings ----------
+document.getElementById('modeSel').addEventListener('change', (e) => {
+  const map = { error: 0, shaded: 1, trueShaded: 2, trueN: 3, interpN: 4 };
+  uniforms.uMode.value = map[e.target.value];
+});
+const resSel = document.getElementById('resSel');
+const resVal = document.getElementById('resVal');
+resSel.addEventListener('input', (e) => {
+  state.budget = parseInt(e.target.value, 10);
+  resVal.textContent = state.budget.toLocaleString();
+  rebuildMesh();
+});
+document.getElementById('wireToggle').addEventListener('change', (e) => {
+  state.wire = e.target.checked;
+  rebuildMesh();
+});
+
+// ---------- Resize / loop ----------
+function resize() {
+  const w = main.clientWidth;
+  const h = main.clientHeight;
+  renderer.setSize(w, h, false);
+  camera.aspect = w / h;
+  camera.updateProjectionMatrix();
+}
+window.addEventListener('resize', resize);
+resize();
+
+rebuildMesh();
+
+function loop() {
+  controls.update();
+  renderer.render(scene, camera);
+  requestAnimationFrame(loop);
+}
+loop();
+</script>
+</body>
+</html>
